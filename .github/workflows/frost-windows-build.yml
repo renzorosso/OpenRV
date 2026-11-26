@@ -1,0 +1,98 @@
+# Frost Films: build a Windows release zip of OpenRV from THIS branch on a
+# GitHub-hosted runner and publish it as a workflow artifact (no GitHub
+# Release). Same toolchain as upstream's ci-windows.yml (CY2025, Qt 6.5.3,
+# Python 3.11, MSVC 14.40) plus the patent-encumbered FFmpeg *decoders*
+# upstream turns off by default (AAC, HEVC, ProRes, ...). No extra encoders.
+#
+# Run: Actions -> "Frost Windows Build" -> Run workflow (on this branch).
+# To build a newer upstream, rebase this branch onto upstream main and re-run.
+
+name: Frost Windows Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      enable_nonfree_decoders:
+        description: 'Enable the FFmpeg decoders upstream disables by default (aac, hevc, prores, ...)'
+        required: false
+        default: 'true'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+
+permissions:
+  contents: read
+
+env:
+  ARTIFACT_WINDOWS: openrv-windows-x86_64
+  NONFREE_DECODERS: 'aac;aac_fixed;aac_latm;ac3;ac3_fixed;eac3;dnxhd;dvvideo;hevc;mpeg2video;prores;prores_raw;qtrle;vp9;vp9_cuvid;vp9_qsv'
+
+jobs:
+  windows:
+    name: 'Windows x86_64 CY2025 Release'
+    runs-on: windows-2022
+    timeout-minutes: 360
+    env:
+      # Persist sccache in the Actions cache (cmake/macros/rv_compiler_cache.cmake
+      # picks sccache up automatically when it is on PATH).
+      SCCACHE_GHA_ENABLED: true
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # 6.0.2
+        with:
+          submodules: recursive
+
+      - name: Resolve configure options
+        id: opts
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXTRA=""
+          if [ "${{ inputs.enable_nonfree_decoders }}" = "true" ]; then
+            EXTRA="-DRV_FFMPEG_NON_FREE_DECODERS_TO_ENABLE=${NONFREE_DECODERS}"
+          fi
+          echo "cmake_extra_args=${EXTRA}" >> "$GITHUB_OUTPUT"
+          echo "extra: ${EXTRA:-none}"
+
+      - uses: ./.github/actions/build-windows-frost
+        with:
+          build-type: 'Release'
+          qt-version: '6.5.3'
+          python-version: '3.11'
+          cmake-version: '3.31.6'
+          vfx-platform: 'CY2025'
+          msvc-component: '14.40.17.10.x86.x64'
+          msvc-compiler: '14.40.33807'
+          # Lean Qt set: only the modules OpenRV links.
+          windows_qt6_modules: 'qt5compat qtimageformats qtmultimedia qtpositioning qtwebchannel qtwebengine qtwebsockets'
+          cmake-extra-args: ${{ steps.opts.outputs.cmake_extra_args }}
+
+      - name: Write build info
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "repository: ${GITHUB_REPOSITORY}"
+            echo "ref: ${GITHUB_REF_NAME}"
+            echo "commit: $(git rev-parse HEAD)"
+            echo "commit_date: $(git log -1 --format=%cI)"
+            echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "nonfree_decoders: ${{ inputs.enable_nonfree_decoders }} (${NONFREE_DECODERS})"
+          } > _install/FROST_BUILD_INFO.txt
+          cat _install/FROST_BUILD_INFO.txt
+
+      - name: Package install tree
+        shell: msys2 {0}
+        run: |
+          7z a -tzip "${{ env.ARTIFACT_WINDOWS }}.zip" ./_install/*
+          ls -lh "${{ env.ARTIFACT_WINDOWS }}.zip"
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT_WINDOWS }}
+          path: ${{ env.ARTIFACT_WINDOWS }}.zip
+          if-no-files-found: error
+          retention-days: 30
