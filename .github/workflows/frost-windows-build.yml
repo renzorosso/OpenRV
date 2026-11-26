@@ -50,7 +50,9 @@ jobs:
           set -euo pipefail
           EXTRA=""
           if [ "${{ inputs.enable_nonfree_decoders }}" = "true" ]; then
-            EXTRA="-DRV_FFMPEG_NON_FREE_DECODERS_TO_ENABLE=${NONFREE_DECODERS}"
+            # Quotes are part of the value: the action splices this text into an
+            # unquoted shell command line, and the list separator is ";".
+            EXTRA="\"-DRV_FFMPEG_NON_FREE_DECODERS_TO_ENABLE=${NONFREE_DECODERS}\""
           fi
           echo "cmake_extra_args=${EXTRA}" >> "$GITHUB_OUTPUT"
           echo "extra: ${EXTRA:-none}"
